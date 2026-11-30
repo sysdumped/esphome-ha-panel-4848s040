@@ -1,8 +1,16 @@
 # =============================================================================
 # UI LVGL 480x480
 #   Pagina "Casa":   arco consumo + 3 temperature + 3 luci
-#   Pagina "Stanze": 4 temperature
+#   Pagina "Stanze": 4 temperature + condizionatore
 # =============================================================================
+
+globals:
+  - id: ac_target            # temperatura impostata (locale, per +/- reattivi)
+    type: float
+    initial_value: "NAN"
+  - id: ac_target_touch      # millis() dell'ultimo +/-
+    type: uint32_t
+    initial_value: "0"
 
 script:
   - id: update_clock
@@ -52,6 +60,141 @@ script:
             if (w >= ${power_warn})  return lv_color_hex(0xF5A524);
             return lv_color_hex(0x30A46C);
 
+  # --- Condizionatore -------------------------------------------------------
+  - id: update_ac_status
+    then:
+      - lambda: |-
+          std::string st = id(ha_ac_state).state;
+          float cur = id(ha_ac_current).state;
+          bool unavail = st.empty() || st == "unavailable" || st == "unknown";
+
+          std::string txt;
+          if (unavail)                 txt = "Non disponibile";
+          else if (st == "off")        txt = "Spento";
+          else if (st == "cool")       txt = "Raffrescamento";
+          else if (st == "heat")       txt = "Riscaldamento";
+          else if (st == "dry")        txt = "Deumidificazione";
+          else if (st == "fan_only")   txt = "Ventilazione";
+          else if (st == "auto" || st == "heat_cool") txt = "Automatico";
+          else                         txt = st;
+          if (!unavail && !isnan(cur)) txt += str_sprintf(" · %.1f°", cur);
+          lv_label_set_text(id(lbl_ac_status), txt.c_str());
+
+          uint32_t col = 0x8B93A7;
+          if (st == "cool") col = 0x4EA8FF;
+          else if (st == "heat") col = 0xF5A524;
+          else if (st == "dry") col = 0x3DD6C6;
+          else if (st == "fan_only") col = 0xC9CED8;
+          else if (st == "auto" || st == "heat_cool") col = 0x30A46C;
+          lv_obj_set_style_text_color(id(ico_ac), lv_color_hex(col), 0);
+
+          static const char *const modes[] = {"off", "fan_only", "dry", "cool", "heat", "${ac_mode_auto}"};
+          lv_obj_t *btns[] = {id(btn_ac_off), id(btn_ac_fan), id(btn_ac_dry),
+                              id(btn_ac_cool), id(btn_ac_heat), id(btn_ac_auto)};
+          for (int i = 0; i < 6; i++) {
+            if (st == modes[i]) lv_obj_add_state(btns[i], LV_STATE_CHECKED);
+            else lv_obj_clear_state(btns[i], LV_STATE_CHECKED);
+          }
+
+  - id: update_ac_target
+    then:
+      - lvgl.label.update:
+          id: lbl_ac_target
+          text: !lambda 'float t = id(ac_target); return isnan(t) ? std::string("--") : str_sprintf("%g°", t);'
+
+  # Stato dei 4 interruttori: acceso se lo stato non e' "off"; disabilitato se non disponibile
+  - id: update_ac_opt
+    mode: queued
+    max_runs: 8
+    parameters:
+      btn: int
+      state: string
+    then:
+      - lambda: |-
+          lv_obj_t *btns[] = {id(btn_ac_opt_1), id(btn_ac_opt_2), id(btn_ac_opt_3), id(btn_ac_opt_4)};
+          if (btn < 1 || btn > 4) return;
+          lv_obj_t *o = btns[btn - 1];
+          bool unavail = state.empty() || state == "unavailable" || state == "unknown";
+          if (!unavail && state != "off") lv_obj_add_state(o, LV_STATE_CHECKED);
+          else lv_obj_clear_state(o, LV_STATE_CHECKED);
+          if (unavail) lv_obj_add_state(o, LV_STATE_DISABLED);
+          else lv_obj_clear_state(o, LV_STATE_DISABLED);
+
+  # select.* -> alterna "off" / ac_select_on_option; tutto il resto -> homeassistant.toggle
+  - id: ac_toggle
+    mode: queued
+    max_runs: 4
+    parameters:
+      entity: string
+      is_on: bool
+    then:
+      - logger.log:
+          format: "ac_toggle %s"
+          args: ['entity.c_str()']
+      - if:
+          condition:
+            lambda: 'return entity.rfind("select.", 0) == 0;'
+          then:
+            - homeassistant.action:
+                action: select.select_option
+                data:
+                  entity_id: !lambda 'return entity;'
+                  option: !lambda 'return is_on ? std::string("off") : std::string("${ac_select_on_option}");'
+          else:
+            - homeassistant.action:
+                action: homeassistant.toggle
+                data:
+                  entity_id: !lambda 'return entity;'
+
+  - id: ac_set_mode
+    mode: queued
+    max_runs: 4
+    parameters:
+      mode: string
+    then:
+      - logger.log:
+          format: "ac_set_mode %s"
+          args: ['mode.c_str()']
+      - homeassistant.action:
+          action: climate.set_hvac_mode
+          data:
+            entity_id: ${ent_ac}
+            hvac_mode: !lambda 'return mode;'
+
+  - id: ac_step_temp
+    mode: queued
+    max_runs: 8
+    parameters:
+      dir: int
+    then:
+      - lambda: |-
+          float t = id(ac_target);
+          if (isnan(t)) return;   // nessun setpoint (spento, deumidifica, ventilazione)
+          t += dir * ${ac_temp_step};
+          t = std::max((float) ${ac_temp_min}, std::min((float) ${ac_temp_max}, t));
+          id(ac_target) = t;
+          id(ac_target_touch) = millis();
+      - script.execute: update_ac_target
+      - script.execute: ac_send_temp
+
+  # Invia il setpoint solo dopo una breve pausa: piu' tocchi rapidi = una sola chiamata
+  - id: ac_send_temp
+    mode: restart
+    then:
+      - delay: 800ms
+      - if:
+          condition:
+            lambda: 'return !isnan(id(ac_target));'
+          then:
+            - logger.log:
+                format: "ac_send_temp %.1f"
+                args: ['id(ac_target)']
+            - homeassistant.action:
+                action: climate.set_temperature
+                data:
+                  entity_id: ${ent_ac}
+                  temperature: !lambda 'return str_sprintf("%g", id(ac_target));'
+
 # Indicatore connessione HA (icona wifi in alto a destra)
 interval:
   - interval: 5s
@@ -87,6 +230,11 @@ font:
     bpp: 4
     glyphs: " -.0123456789°"
   - file: "gfonts://Roboto@300"
+    id: f_temp_s
+    size: 32
+    bpp: 4
+    glyphs: " -.0123456789°"
+  - file: "gfonts://Roboto@300"
     id: f_watt
     size: 64
     bpp: 4
@@ -109,6 +257,19 @@ font:
       "\U000F05AA",  # wifi-off
       "\U000F0142",  # chevron-right
       "\U000F0335",  # lightbulb
+      "\U000F001B",  # air-conditioner
+      "\U000F0425",  # power
+      "\U000F0210",  # fan
+      "\U000F058E",  # water-percent
+      "\U000F0717",  # snowflake
+      "\U000F0238",  # fire
+      "\U000F1B17",  # thermostat-auto
+      "\U000F0374",  # minus
+      "\U000F0415",  # plus
+      "\U000F1C91",  # arrow-oscillating
+      "\U000F0D44",  # air-purifier
+      "\U000F0594",  # weather-night
+      "\U000F0581",  # volume-off
     ]
   - file: "https://github.com/Templarian/MaterialDesign-Webfont/raw/v7.4.47/fonts/materialdesignicons-webfont.ttf"
     id: f_icons_big
@@ -402,43 +563,250 @@ lvgl:
       text_color: c_text
       text_font: f_small
       widgets:
+        # --- Stanze (riga compatta) ---------------------------------------
         - obj:
             styles: card
             x: 16
             y: 52
-            width: 218
-            height: 200
+            width: 106
+            height: 84
+            pad_all: 10
             widgets:
-              - label: {styles: muted, text_font: f_icons, text: "\U000F050F"}
-              - label: {x: 30, y: 2, text_font: f_med, text: "${label_room_1}"}
-              - label: {id: lbl_room_1, align: BOTTOM_RIGHT, text_font: f_room, text: "--"}
+              - label: {text: "${label_room_1}", styles: muted, width: 86, long_mode: DOT}
+              - label: {id: lbl_room_1, align: BOTTOM_LEFT, text_font: f_temp_s, text: "--"}
         - obj:
             styles: card
-            x: 246
+            x: 130
             y: 52
-            width: 218
-            height: 200
+            width: 106
+            height: 84
+            pad_all: 10
             widgets:
-              - label: {styles: muted, text_font: f_icons, text: "\U000F050F"}
-              - label: {x: 30, y: 2, text_font: f_med, text: "${label_room_2}"}
-              - label: {id: lbl_room_2, align: BOTTOM_RIGHT, text_font: f_room, text: "--"}
+              - label: {text: "${label_room_2}", styles: muted, width: 86, long_mode: DOT}
+              - label: {id: lbl_room_2, align: BOTTOM_LEFT, text_font: f_temp_s, text: "--"}
+        - obj:
+            styles: card
+            x: 244
+            y: 52
+            width: 106
+            height: 84
+            pad_all: 10
+            widgets:
+              - label: {text: "${label_room_3}", styles: muted, width: 86, long_mode: DOT}
+              - label: {id: lbl_room_3, align: BOTTOM_LEFT, text_font: f_temp_s, text: "--"}
+        - obj:
+            styles: card
+            x: 358
+            y: 52
+            width: 106
+            height: 84
+            pad_all: 10
+            widgets:
+              - label: {text: "${label_room_4}", styles: muted, width: 86, long_mode: DOT}
+              - label: {id: lbl_room_4, align: BOTTOM_LEFT, text_font: f_temp_s, text: "--"}
+
+        # --- Condizionatore -----------------------------------------------
         - obj:
             styles: card
             x: 16
-            y: 264
-            width: 218
-            height: 200
+            y: 144
+            width: 448
+            height: 320
             widgets:
-              - label: {styles: muted, text_font: f_icons, text: "\U000F050F"}
-              - label: {x: 30, y: 2, text_font: f_med, text: "${label_room_3}"}
-              - label: {id: lbl_room_3, align: BOTTOM_RIGHT, text_font: f_room, text: "--"}
-        - obj:
-            styles: card
-            x: 246
-            y: 264
-            width: 218
-            height: 200
-            widgets:
-              - label: {styles: muted, text_font: f_icons, text: "\U000F050F"}
-              - label: {x: 30, y: 2, text_font: f_med, text: "${label_room_4}"}
-              - label: {id: lbl_room_4, align: BOTTOM_RIGHT, text_font: f_room, text: "--"}
+              - label:
+                  id: ico_ac
+                  x: 0
+                  y: 4
+                  text_font: f_icons_big
+                  text_color: c_muted
+                  text: "\U000F001B"
+              - label:
+                  x: 52
+                  y: 0
+                  width: 372
+                  long_mode: DOT
+                  text_font: f_med
+                  text: "${label_ac}"
+              - label:
+                  id: lbl_ac_status
+                  x: 52
+                  y: 32
+                  styles: muted
+                  text: "Non disponibile"
+
+              # Modalita'
+              - button:
+                  id: btn_ac_off
+                  x: 0
+                  y: 64
+                  width: 66
+                  height: 56
+                  radius: 14
+                  checked: {bg_color: 0x3A3F4B, text_color: 0xE6E9EF}
+                  on_click:
+                    - script.execute: {id: ac_set_mode, mode: "off"}
+                  widgets:
+                    - label: {align: CENTER, text_font: f_icons, text: "\U000F0425"}
+              - button:
+                  id: btn_ac_fan
+                  x: 72
+                  y: 64
+                  width: 66
+                  height: 56
+                  radius: 14
+                  checked: {bg_color: 0x2E333D, text_color: 0xE6E9EF}
+                  on_click:
+                    - script.execute: {id: ac_set_mode, mode: "fan_only"}
+                  widgets:
+                    - label: {align: CENTER, text_font: f_icons, text: "\U000F0210"}
+              - button:
+                  id: btn_ac_dry
+                  x: 143
+                  y: 64
+                  width: 66
+                  height: 56
+                  radius: 14
+                  checked: {bg_color: 0x10302E, text_color: 0x3DD6C6}
+                  on_click:
+                    - script.execute: {id: ac_set_mode, mode: "dry"}
+                  widgets:
+                    - label: {align: CENTER, text_font: f_icons, text: "\U000F058E"}
+              - button:
+                  id: btn_ac_cool
+                  x: 215
+                  y: 64
+                  width: 66
+                  height: 56
+                  radius: 14
+                  checked: {bg_color: 0x0F2A44, text_color: 0x4EA8FF}
+                  on_click:
+                    - script.execute: {id: ac_set_mode, mode: "cool"}
+                  widgets:
+                    - label: {align: CENTER, text_font: f_icons, text: "\U000F0717"}
+              - button:
+                  id: btn_ac_heat
+                  x: 286
+                  y: 64
+                  width: 66
+                  height: 56
+                  radius: 14
+                  checked: {bg_color: 0x3A2A10, text_color: 0xF5A524}
+                  on_click:
+                    - script.execute: {id: ac_set_mode, mode: "heat"}
+                  widgets:
+                    - label: {align: CENTER, text_font: f_icons, text: "\U000F0238"}
+              - button:
+                  id: btn_ac_auto
+                  x: 358
+                  y: 64
+                  width: 66
+                  height: 56
+                  radius: 14
+                  checked: {bg_color: 0x12301F, text_color: 0x30A46C}
+                  on_click:
+                    - script.execute: {id: ac_set_mode, mode: "${ac_mode_auto}"}
+                  widgets:
+                    - label: {align: CENTER, text_font: f_icons, text: "\U000F1B17"}
+
+              # Temperatura impostata
+              - label:
+                  x: 0
+                  y: 146
+                  styles: muted
+                  text: "Temperatura"
+              - button:
+                  id: btn_ac_minus
+                  x: 220
+                  y: 128
+                  width: 64
+                  height: 56
+                  radius: 14
+                  on_click:
+                    - script.execute: {id: ac_step_temp, dir: -1}
+                  widgets:
+                    - label: {align: CENTER, text_font: f_icons, text: "\U000F0374"}
+              - label:
+                  id: lbl_ac_target
+                  x: 284
+                  y: 140
+                  width: 76
+                  text_align: CENTER
+                  text_font: f_med
+                  text: "--"
+              - button:
+                  id: btn_ac_plus
+                  x: 360
+                  y: 128
+                  width: 64
+                  height: 56
+                  radius: 14
+                  on_click:
+                    - script.execute: {id: ac_step_temp, dir: 1}
+                  widgets:
+                    - label: {align: CENTER, text_font: f_icons, text: "\U000F0415"}
+
+              # Interruttori
+              - button:
+                  id: btn_ac_opt_1
+                  x: 0
+                  y: 192
+                  width: 208
+                  height: 48
+                  radius: 14
+                  disabled: {bg_opa: 40%, text_opa: 40%}
+                  on_click:
+                    - script.execute:
+                        id: ac_toggle
+                        entity: "${ent_ac_opt_1}"
+                        is_on: !lambda 'return lv_obj_has_state(id(btn_ac_opt_1), LV_STATE_CHECKED);'
+                  widgets:
+                    - label: {align: LEFT_MID, text_font: f_icons, text: "\U000F1C91"}
+                    - label: {align: LEFT_MID, x: 34, width: 146, long_mode: DOT, text: "${label_ac_opt_1}"}
+              - button:
+                  id: btn_ac_opt_2
+                  x: 216
+                  y: 192
+                  width: 208
+                  height: 48
+                  radius: 14
+                  disabled: {bg_opa: 40%, text_opa: 40%}
+                  on_click:
+                    - script.execute:
+                        id: ac_toggle
+                        entity: "${ent_ac_opt_2}"
+                        is_on: !lambda 'return lv_obj_has_state(id(btn_ac_opt_2), LV_STATE_CHECKED);'
+                  widgets:
+                    - label: {align: LEFT_MID, text_font: f_icons, text: "\U000F0D44"}
+                    - label: {align: LEFT_MID, x: 34, width: 146, long_mode: DOT, text: "${label_ac_opt_2}"}
+              - button:
+                  id: btn_ac_opt_3
+                  x: 0
+                  y: 248
+                  width: 208
+                  height: 48
+                  radius: 14
+                  disabled: {bg_opa: 40%, text_opa: 40%}
+                  on_click:
+                    - script.execute:
+                        id: ac_toggle
+                        entity: "${ent_ac_opt_3}"
+                        is_on: !lambda 'return lv_obj_has_state(id(btn_ac_opt_3), LV_STATE_CHECKED);'
+                  widgets:
+                    - label: {align: LEFT_MID, text_font: f_icons, text: "\U000F0594"}
+                    - label: {align: LEFT_MID, x: 34, width: 146, long_mode: DOT, text: "${label_ac_opt_3}"}
+              - button:
+                  id: btn_ac_opt_4
+                  x: 216
+                  y: 248
+                  width: 208
+                  height: 48
+                  radius: 14
+                  disabled: {bg_opa: 40%, text_opa: 40%}
+                  on_click:
+                    - script.execute:
+                        id: ac_toggle
+                        entity: "${ent_ac_opt_4}"
+                        is_on: !lambda 'return lv_obj_has_state(id(btn_ac_opt_4), LV_STATE_CHECKED);'
+                  widgets:
+                    - label: {align: LEFT_MID, text_font: f_icons, text: "\U000F0581"}
+                    - label: {align: LEFT_MID, x: 34, width: 146, long_mode: DOT, text: "${label_ac_opt_4}"}

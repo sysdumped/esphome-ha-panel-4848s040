@@ -32,9 +32,36 @@ jobs:
           EOS
       - run: esphome config ${{ matrix.config }} > /dev/null
 
+  # Build completa: verifica anche le lambda C++ (config non le compila)
+  compile:
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            tests/.esphome/platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('packages/hardware/*.yaml') }}
+      - run: pip install esphome
+      - name: Secrets fittizi
+        run: |
+          cat > tests/secrets.yaml <<EOS
+          wifi_ssid: "ci"
+          wifi_password: "ci-password"
+          ap_password: "ci-password"
+          api_encryption_key: "$(openssl rand -base64 32)"
+          ota_password: "ci"
+          EOS
+      - run: esphome compile tests/ci.yaml
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: validate
+    needs: [validate, compile]
     runs-on: ubuntu-latest
     permissions:
       contents: write

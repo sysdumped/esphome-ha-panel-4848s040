@@ -41,6 +41,19 @@ substitutions:
   ent_room_4: sensor.bathroom_temperature
   label_room_4: "Bagno"
 
+  # Condizionatore (pagina stanze). Prendi gli entity_id da
+  # Impostazioni -> Dispositivi -> il tuo condizionatore ConnectLife.
+  ent_ac: climate.office_ac
+  label_ac: "Condizionatore Ufficio"
+  ent_ac_opt_1: switch.office_ac_vertical_swing      # t_up_down
+  label_ac_opt_1: "Oscillazione"
+  ent_ac_opt_2: switch.office_ac_purify              # t_purify
+  label_ac_opt_2: "Purificazione"
+  ent_ac_opt_3: select.office_ac_sleep               # t_sleep (select: off/general/...)
+  label_ac_opt_3: "Sonno"
+  ent_ac_opt_4: switch.office_ac_fan_mute            # t_fan_mute
+  label_ac_opt_4: "Silenzioso"
+
 packages:
   ha_panel:
     url: https://github.com/sysdumped/esphome-ha-panel-4848s040
