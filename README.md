@@ -96,7 +96,7 @@ una breve pausa, così più tocchi rapidi diventano una sola chiamata.
 
 ## Versioni
 
-Usa un tag stabile (`ref: v0.2.0`) e leggi il [CHANGELOG](CHANGELOG.md) prima di aggiornare:
+Usa un tag stabile (`ref: v0.3.0`) e leggi il [CHANGELOG](CHANGELOG.md) prima di aggiornare:
 in 0.x un aumento del minor può richiedere modifiche al tuo deploy.
 
 ## Limiti noti / TODO
