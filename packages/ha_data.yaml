@@ -40,6 +40,25 @@ substitutions:
   label_room_3: "Stanza 3"
   label_room_4: "Stanza 4"
 
+  # --- Condizionatore (pagina stanze, pensato per ConnectLife) -------------
+  ent_ac: climate.air_conditioner
+  label_ac: "Condizionatore"
+  ac_mode_auto: auto                         # "auto" o "heat_cool", come lo chiama l'entita'
+  ac_temp_min: "16"
+  ac_temp_max: "30"
+  ac_temp_step: "1"
+  # 4 interruttori: switch.* / input_boolean.* (toggle) oppure select.*
+  # (alterna tra "off" e ac_select_on_option, es. la modalita' sonno ConnectLife)
+  ent_ac_opt_1: switch.air_conditioner_t_up_down
+  label_ac_opt_1: "Oscillazione"
+  ent_ac_opt_2: switch.air_conditioner_t_purify
+  label_ac_opt_2: "Purificazione"
+  ent_ac_opt_3: select.air_conditioner_t_sleep
+  label_ac_opt_3: "Sonno"
+  ent_ac_opt_4: switch.air_conditioner_t_fan_mute
+  label_ac_opt_4: "Silenzioso"
+  ac_select_on_option: general
+
 sensor:
   - platform: homeassistant
     id: ha_power_total
@@ -107,6 +126,50 @@ sensor:
       - lvgl.label.update:
           id: lbl_room_4
           text: !lambda 'return isnan(x) ? std::string("--") : str_sprintf("%.1f°", x);'
+
+  # --- Condizionatore -------------------------------------------------------
+  - platform: homeassistant
+    id: ha_ac_target
+    entity_id: ${ent_ac}
+    attribute: temperature
+    on_value:
+      - lambda: |-
+          // Non sovrascrivere mentre l'utente sta premendo +/-
+          if (millis() - id(ac_target_touch) > 4000) id(ac_target) = x;
+      - script.execute: update_ac_target
+  - platform: homeassistant
+    id: ha_ac_current
+    entity_id: ${ent_ac}
+    attribute: current_temperature
+    on_value:
+      - script.execute: update_ac_status
+
+text_sensor:
+  - platform: homeassistant
+    id: ha_ac_state
+    entity_id: ${ent_ac}
+    on_value:
+      - script.execute: update_ac_status
+  - platform: homeassistant
+    id: ha_ac_opt_1
+    entity_id: ${ent_ac_opt_1}
+    on_value:
+      - script.execute: {id: update_ac_opt, btn: 1, state: !lambda 'return x;'}
+  - platform: homeassistant
+    id: ha_ac_opt_2
+    entity_id: ${ent_ac_opt_2}
+    on_value:
+      - script.execute: {id: update_ac_opt, btn: 2, state: !lambda 'return x;'}
+  - platform: homeassistant
+    id: ha_ac_opt_3
+    entity_id: ${ent_ac_opt_3}
+    on_value:
+      - script.execute: {id: update_ac_opt, btn: 3, state: !lambda 'return x;'}
+  - platform: homeassistant
+    id: ha_ac_opt_4
+    entity_id: ${ent_ac_opt_4}
+    on_value:
+      - script.execute: {id: update_ac_opt, btn: 4, state: !lambda 'return x;'}
 
 binary_sensor:
   - platform: homeassistant

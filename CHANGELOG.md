@@ -6,9 +6,17 @@ versioni secondo [SemVer](https://semver.org/lang/it/) (in 0.x un aumento del mi
 ## [Unreleased]
 
 ### Aggiunto
+- **Condizionatore nella pagina Stanze** (pensato per ConnectLife, va con qualsiasi `climate`):
+  stato, 6 modalità, temperatura impostata con − / + e 4 interruttori configurabili
+  (`switch.*` o `select.*`). Nuove substitutions `ent_ac`, `label_ac`, `ent_ac_opt_1..4`,
+  `label_ac_opt_1..4`, `ac_select_on_option`, `ac_mode_auto`, `ac_temp_min/max/step`.
+- CI: build completa (`esphome compile`) oltre alla validazione.
 - CI: validazione della configurazione (`esphome config`) su ogni push e pull request,
   per la variante base e per quella con relè.
 - Release automatica: un tag `vX.Y.Z` pubblica la release su GitHub con le note prese da questo file.
+
+### Modificato
+- Pagina Stanze: le 4 temperature passano da card grandi a una riga compatta in alto.
 
 ## [0.2.0] - 2026-11-23
 
