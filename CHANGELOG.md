@@ -5,18 +5,28 @@ versioni secondo [SemVer](https://semver.org/lang/it/) (in 0.x un aumento del mi
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-01
+
 ### Aggiunto
-- **Condizionatore nella pagina Stanze** (pensato per ConnectLife, va con qualsiasi `climate`):
-  stato, 6 modalità, temperatura impostata con − / + e 4 interruttori configurabili
-  (`switch.*` o `select.*`). Nuove substitutions `ent_ac`, `label_ac`, `ent_ac_opt_1..4`,
-  `label_ac_opt_1..4`, `ac_select_on_option`, `ac_mode_auto`, `ac_temp_min/max/step`.
-- CI: build completa (`esphome compile`) oltre alla validazione.
-- CI: validazione della configurazione (`esphome config`) su ogni push e pull request,
-  per la variante base e per quella con relè.
-- Release automatica: un tag `vX.Y.Z` pubblica la release su GitHub con le note prese da questo file.
+- **Condizionatore nella pagina Stanze** (pensato per l'integrazione ConnectLife, va con
+  qualsiasi entità `climate`): stato e temperatura attuale, 6 modalità (spento, ventilazione,
+  deumidifica, freddo, caldo, auto), temperatura impostata con − / + e 4 interruttori
+  configurabili. Gli interruttori accettano `switch.*` (on/off) o `select.*` (alterna tra
+  `off` e `ac_select_on_option`, es. la modalità sonno ConnectLife).
+  Nuove substitutions: `ent_ac`, `label_ac`, `ent_ac_opt_1..4`, `label_ac_opt_1..4`,
+  `ac_select_on_option`, `ac_mode_auto`, `ac_temp_min` / `ac_temp_max` / `ac_temp_step`.
+- CI: validazione (`esphome config`) delle varianti base e con relè, e build completa
+  (`esphome compile`) su push e pull request.
+- Release automatica: un tag `vX.Y.Z` pubblica la release con le note di questo file.
 
 ### Modificato
 - Pagina Stanze: le 4 temperature passano da card grandi a una riga compatta in alto.
+
+### Da sapere aggiornando
+- Nessuna substitution esistente cambia: un deploy v0.2.0 compila senza modifiche.
+- Imposta `ent_ac` e `ent_ac_opt_1..4` con le tue entità; senza, la card del condizionatore
+  resta su "Non disponibile".
+- Nelle card stanze compatte i nomi lunghi vengono troncati (circa 9-10 caratteri).
 
 ## [0.2.0] - 2026-11-23
 
@@ -54,6 +64,7 @@ Prima release testata su hardware reale.
   ma invia coordinate 0..480).
 - Rotazione spostata nella configurazione LVGL; testo a basso contrasto.
 
-[Unreleased]: https://github.com/sysdumped/esphome-ha-panel-4848s040/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/sysdumped/esphome-ha-panel-4848s040/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/sysdumped/esphome-ha-panel-4848s040/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/sysdumped/esphome-ha-panel-4848s040/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/sysdumped/esphome-ha-panel-4848s040/releases/tag/v0.1.0
